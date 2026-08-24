@@ -1,0 +1,189 @@
+---
+title: "Read and check all samples from Zhang et al."
+author: "VBRI Bioinformatics Core"
+date: "`r Sys.Date()`"
+output: 
+  html_notebook:
+    toc: true
+    toc_float:
+      collapsed: true
+    code_folding: "none"
+---
+
+<style>
+  #TOC::before {
+    content: "Table of contents";
+    display: block;
+    text-align: center;
+    font-weight: bold;
+    font-size: 24px;  /* Adjust the font size here */
+    color: #CC1B56;   /* Set the text color to #CC1B56 */
+    width: 100%;
+    height: 20px; /* Height will be based on your font size */
+    margin-bottom: 15px; /* Space below the title */
+  }
+</style>
+
+<style type="text/css">
+.main-container {
+  max-width: 90% !important;
+  margin: auto;
+}
+</style>
+
+<style>
+.list-group-item.active, .list-group-item.active:focus, .list-group-item.active:hover {
+    background-color: #CC1B56;
+    color: #ffffff;
+}
+.list-group-item {
+    color: #CC1B56; /* Non-active TOC text color */
+}
+</style>
+
+<div style="text-align: right; margin-top: -80px; margin-bottom: 20px;">
+  <a href="https://www.example.com" target="_blank">
+    <img src="https://versiti-org-authoring.azurewebsites.net/getmedia/45ae87fa-351f-4e31-9ddc-5e978b002daa/versiti-logo-4c.jpg" 
+         style="height: 60px;" />
+  </a>
+</div>
+
+<style>
+  .nav-pills>li>a {
+    color: #CC1B56; /* Non-active tab text color */
+    }
+
+  .nav-pills>li>a:hover, .nav-pills>li>a:focus, .nav-pills>li.active>a,     .nav-pills>li.active>a:hover, .nav-pills>li.active>a:focus{
+     background-color: #CC1B56;
+     color: #ffffff;
+     }
+</style>
+<div style="margin-bottom: 60px;"></div>
+
+## Project Overview/Background Information 
+
+```{r Initialize script and options, echo=FALSE}
+cat("\014")
+rm(list=ls())
+```
+
+```{r Load libraries, echo=FALSE, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(glue)
+library(progress)
+library(lubridate)
+
+library(Seurat)
+```
+
+```{r Define directories, echo=FALSE}
+mainDir <- "/scratch/g/tgu/svenkatesan/Lochhead_lab/cellchat"
+inputDir <- file.path(mainDir, "inputfiles")
+rawDir <- file.path(inputDir, "raw")
+processedDir <- file.path(inputDir, "processed")
+resultsDir <- file.path(mainDir, "results")
+```
+
+```{r Set global options, echo=FALSE}
+options(repr.plot.width=15, repr.plot.height=8)
+print(glue("Start time: {format(now(), '%d %b %Y %H:%M:%S')}"))
+```
+
+```{r Read metadata, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all'}
+ctap_mapping <- readxl::read_xlsx(file.path(rawDir, "Zhang Data", "CTAP_donor_mapping.xlsx"))
+clin_metadata <- readxl::read_xlsx(file.path(rawDir, "Zhang Data", "metadata_clin_donor_singlecell.xlsx"))
+clusters <- readr::read_rds(file.path(rawDir, "Zhang Data", "fine_cluster_all_314011cells_82samples.rds"))
+
+clin_metadata <- clin_metadata %>% dplyr::left_join(ctap_mapping)
+clusters <- clusters %>% dplyr::left_join(clin_metadata, by=c("sample" = "mRNA_run"), keep = TRUE) %>% tibble::column_to_rownames(var="cell")
+```
+
+```{r Read annotated reference file, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all'}
+reference_celltypes_files <- readr::read_rds(file.path(rawDir, "Zhang Data", "all_cells_reference.rds"))
+```
+
+```{r Read counts files, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all'}
+raw_counts <- readr::read_rds(file.path(rawDir, "Zhang Data", "raw_mRNA_count_matrix.rds"))
+qc_norm_counts <- readr::read_rds(file.path(rawDir, "Zhang Data", "qc_mRNA_314011cells_log_normalized_matrix.rds"))
+
+raw_counts <- raw_counts[, row.names(clusters), drop=FALSE]
+qc_norm_counts <- qc_norm_counts[, row.names(clusters), drop=FALSE]
+```
+
+```{r Read protein counts files, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all'}
+prot_counts <- readr::read_rds(file.path(rawDir, "Zhang Data", "raw_protein_count_matrix.rds"))
+qc_norm_prot_counts <- readr::read_rds(file.path(rawDir, "Zhang Data", "qc_protein_CLR_normalized_filtered_matrix.rds"))
+
+prot_counts <- prot_counts[, row.names(clusters), drop=FALSE]
+qc_norm_prot_counts <- qc_norm_prot_counts[, row.names(clusters), drop=FALSE]
+```
+
+```{r Create Seurat object and save, echo=FALSE}
+Seurat_obj <- Seurat::CreateSeuratObject(raw_counts, meta.data = clusters, project="Synovial OA", assay="RNA", min.cells=0, min.features=0)
+SeuratObject::LayerData(Seurat_obj, layer = "data", assay = "RNA") <- qc_norm_counts
+
+adt_assay <- CreateAssay5Object(counts = prot_counts, data = qc_norm_prot_counts)
+Seurat_obj[["ADT"]] <- adt_assay
+
+rm(raw_counts, qc_norm_counts, prot_counts, qc_norm_prot_counts)
+```
+
+**Gene IDs will be mapped using the BiomaRt package: Versions below**
+```{r Map genes using biomart, echo=FALSE, results='hide', fig.keep='all'}
+tryCatch({
+  query <- SeuratObject::Features(Seurat_obj) %>% as.data.frame() %>% dplyr::rename_all(~ c("GeneID")) %>%
+    dplyr::mutate(ensembl_gene_id = dplyr::case_when(grepl("^ENSG", GeneID) ~ GeneID),
+                  entrezgene_accession = dplyr::case_when(!grepl("^ENSG", GeneID) ~ GeneID))
+  
+  ensembl <- biomaRt::useEnsembl(biomart = "genes", dataset = "hsapiens_gene_ensembl", host = "https://oct2024.archive.ensembl.org")
+  print(biomaRt::listMarts())
+  print(biomaRt::searchDatasets(ensembl, "hsapiens"))
+  gene_mapping <- biomaRt::getBM(filters = c("entrezgene_accession"),
+                                        attributes = c("entrezgene_accession", "ensembl_gene_id","entrezgene_id", "gene_biotype"),
+                                        values = query$entrezgene_accession,
+                                        mart = ensembl) %>%
+    dplyr::distinct(entrezgene_accession, .keep_all = TRUE) %>%
+    dplyr::mutate(GeneID = entrezgene_accession)
+  
+  query <- query %>% dplyr::select(GeneID) %>%
+    dplyr::left_join(gene_mapping, by="GeneID")
+  
+  Seurat_obj@assays$RNA <- Seurat::AddMetaData(Seurat_obj@assays$RNA, query)
+  
+  rm(ensembl, gene_mapping, query)
+  },
+  error = function(e) {
+    # Skip on error — do nothing or log silently
+    NULL
+    }
+  )
+```
+```{r Calculate QC statistics, echo=FALSE}
+Seurat_obj@meta.data <- Seurat_obj@meta.data %>%
+  dplyr::mutate(percent.mt = Seurat::PercentageFeatureSet(Seurat_obj, pattern = "^MT-"),
+                percent.ribo = Seurat::PercentageFeatureSet(Seurat_obj, pattern = "^RP[SL]"),
+                percent.hb = Seurat::PercentageFeatureSet(Seurat_obj, pattern = "^HB[^(P)]"))
+```
+
+```{r Save object, echo=FALSE}
+saveRDS(Seurat_obj, file = file.path(processedDir, "ZhangData_Seurat_allsamples.rds"))
+```
+
+```{r Subset to OA and EFM samples, echo=FALSE}
+Seurat::DefaultAssay(Seurat_obj) <- "RNA"
+
+Seurat::Idents(Seurat_obj) <- "orig.ident"
+
+samples_to_include <- Seurat_obj@meta.data %>% dplyr::filter(treatment == "osteoarthritis control" | CTAP == "E + F + M") %>%
+  dplyr::select(orig.ident, treatment, CTAP) %>% dplyr::distinct()
+Seurat_obj <- subset(Seurat_obj, idents = samples_to_include$orig.ident)
+
+saveRDS(Seurat_obj, file = file.path(processedDir, "ZhangData_Seurat_synovialsamples.rds"))
+```
+
+<details markdown='1'><summary>Session Info</summary>
+```{r Session Info 2, echo=FALSE, results='hide'}
+print("\n Session Information:")
+sessioninfo::session_info(dependencies = NA, pkgs = "attached")
+```
+</details>

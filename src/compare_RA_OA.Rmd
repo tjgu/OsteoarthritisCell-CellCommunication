@@ -1,0 +1,227 @@
+---
+title: "Comparative Analysis of OA and RA samples"
+author: "VBRI Bioinformatics Core"
+date: "`r Sys.Date()`"
+output: 
+  html_notebook:
+    toc: true
+    toc_float:
+      collapsed: true
+    code_folding: "none"
+---
+
+<style>
+  #TOC::before {
+    content: "Table of contents";
+    display: block;
+    text-align: center;
+    font-weight: bold;
+    font-size: 24px;  /* Adjust the font size here */
+    color: #CC1B56;   /* Set the text color to #CC1B56 */
+    width: 100%;
+    height: 20px; /* Height will be based on your font size */
+    margin-bottom: 15px; /* Space below the title */
+  }
+</style>
+
+<style type="text/css">
+.main-container {
+  max-width: 90% !important;
+  margin: auto;
+}
+</style>
+
+<style>
+.list-group-item.active, .list-group-item.active:focus, .list-group-item.active:hover {
+    background-color: #CC1B56;
+    color: #ffffff;
+}
+.list-group-item {
+    color: #CC1B56; /* Non-active TOC text color */
+}
+</style>
+
+<div style="text-align: right; margin-top: -80px; margin-bottom: 20px;">
+  <a href="https://www.example.com" target="_blank">
+    <img src="https://versiti-org-authoring.azurewebsites.net/getmedia/45ae87fa-351f-4e31-9ddc-5e978b002daa/versiti-logo-4c.jpg" 
+         style="height: 60px;" />
+  </a>
+</div>
+
+<style>
+  .nav-pills>li>a {
+    color: #CC1B56; /* Non-active tab text color */
+    }
+
+  .nav-pills>li>a:hover, .nav-pills>li>a:focus, .nav-pills>li.active>a,     .nav-pills>li.active>a:hover, .nav-pills>li.active>a:focus{
+     background-color: #CC1B56;
+     color: #ffffff;
+     }
+</style>
+
+<style>
+  #header .btn-group {
+    display: none;
+  }
+</style>
+
+<div style="margin-bottom: 60px;"></div>
+
+```{r Initialize script and options, echo=FALSE}
+cat("\014")
+rm(list=ls())
+```
+
+For this report, we provide figures comparing the signaling patterns between the OA samples which were previously calculated and the RA samples.  
+
+```{r Load libraries, echo=FALSE, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(glue)
+library(progress)
+library(lubridate)
+
+library(Seurat)
+library(CellChat)
+library(openxlsx)
+```
+
+```{r Define directories, echo=FALSE}
+mainDir <- "/scratch/g/tgu/svenkatesan/Lochhead_lab/cellchat"
+inputDir <- file.path(mainDir, "inputfiles")
+rawDir <- file.path(inputDir, "raw")
+processedDir <- file.path(inputDir, "processed")
+resultsDir <- file.path(mainDir, "results")
+```
+
+```{r Set global options, echo=FALSE}
+options(repr.plot.width=15, repr.plot.height=8)
+print(glue("Start time: {format(now(), '%d %b %Y %H:%M:%S')}"))
+```
+
+```{r Main script wf, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all'}
+cellchat.OA <- readRDS(file.path(processedDir, "ZhangData_Seurat_synovialsamples_cellchat.rds"))
+cellchat.RA <- readRDS(file.path(processedDir, "ZhangData_Seurat_synovialsamples_cellchat_RA.rds"))
+
+object.list <- list(OA = cellchat.OA, RA = cellchat.RA)
+cellchat <- CellChat::mergeCellChat(object.list, add.names = names(object.list))
+
+cellchat <- CellChat::liftCellChat(cellchat)
+
+cellchat.OA <- CellChat::liftCellChat(cellchat.OA, group.new = unique(cellchat.RA@idents))
+# saveRDS(cellchat, file.path(processedDir, "ZhangData_Seurat_synovialsamples_cellchat_combined.rds"))
+```
+
+## Differences in interactions between both datasets
+
+```{r Merge cellchat objects, echo=FALSE}
+gg1 <- CellChat::compareInteractions(cellchat, show.legend = F, group = c(1,2))
+gg2 <- CellChat::compareInteractions(cellchat, show.legend = F, group = c(1,2), measure = "weight")
+show(gg1 + gg2)
+```
+## Overall signaling patterns in both conditions
+
+This plot shows the overall signaling strength for each pathway in the cell types. Left is for OA and right for RA.
+
+```{r Overall signaling patterns, fig.height=15, fig.width=15, echo=FALSE}
+pathway.union <- union(object.list[[1]]@netP$pathways, object.list[[2]]@netP$pathways)
+ht1 <- netAnalysis_signalingRole_heatmap(object.list[[1]], pattern = "all", signaling = pathway.union, title = names(object.list)[1], width = 15, height = 30)
+ht2 <- netAnalysis_signalingRole_heatmap(object.list[[2]], pattern = "all", signaling = pathway.union, title = names(object.list)[2], width = 15, height = 30)
+ComplexHeatmap::draw(ht1 + ht2)
+```
+
+## Visualizing cell type specific differences in interaction strengths
+
+This plot shows the number of incoming and outgoing signals to/from each cell type. The left plot is for OA samples and the right for RA.
+
+```{r Comparing signaling strengths per pathway, fig.width=15, echo=FALSE}
+num.link <- sapply(object.list, function(x) {rowSums(x@net$count) + colSums(x@net$count)-diag(x@net$count)})
+num.link <- unlist(num.link, use.names = FALSE)
+
+all_celltypes <- unique(unlist(lapply(object.list, function(x) levels(x@idents))))
+
+library(randomcoloR)
+color_palette <- distinctColorPalette(42)
+names(color_palette) <- all_celltypes
+
+weight.MinMax <- c(min(num.link), max(num.link)) # control the dot size in the different datasets
+gg <- list()
+for (i in 1:length(object.list)) {
+  p <- CellChat::netAnalysis_signalingRole_scatter(object.list[[i]], title = names(object.list)[i], weight.MinMax = weight.MinMax, color.use = color_palette)
+  p <- p + xlim(c(0, 120)) + ylim(c(0, 80))
+  gg[[i]] <- p
+}
+
+patchwork::wrap_plots(plots = gg)
+```
+
+## Differential signaling between both conditions
+
+Red colored edges represent increased signaling in the RA compared to OA samples.
+
+```{r Diferential signaling heatmaps, fig.height=9, echo=FALSE}
+gg1 <- CellChat::netVisual_heatmap(cellchat)
+gg2 <- CellChat::netVisual_heatmap(cellchat, measure = "weight")
+
+ComplexHeatmap::draw(gg1 + gg2)
+```
+
+## Pathway specific differences in signaling
+
+This shows the relative information flow between OA and RA samples. Red indicates the pathway has higher overall information flow between cell types in OA samples.
+
+```{r Comparison of signaling weights, fig.height=30, echo=FALSE}
+gg1 <- CellChat::rankNet(cellchat, mode = "comparison", measure = "weight", sources.use = NULL, targets.use = NULL, stacked = T, do.stat = TRUE, font.size=16)
+gg2 <- CellChat::rankNet(cellchat, mode = "comparison", measure = "weight", sources.use = NULL, targets.use = NULL, stacked = F, do.stat = TRUE, font.size=16)
+
+show(gg1 + gg2)
+
+# a <- CellChat::rankNet(cellchat, mode = "comparison", measure = "weight", sources.use = NULL, targets.use = NULL, stacked = T, do.stat = TRUE, font.size=16, return.data = TRUE)
+```
+
+<!-- ```{r UMAP of pathways between conditions, fig.height=15} -->
+<!-- cellchat <- CellChat::computeNetSimilarityPairwise(cellchat, type = "functional") -->
+<!-- reticulate::py_install(packages = 'umap-learn') -->
+<!-- cellchat <- CellChat::netEmbedding(cellchat, type = "functional") -->
+<!-- cellchat <- CellChat::netClustering(cellchat, type = "functional", do.parallel = FALSE) -->
+<!-- plot1 <- CellChat::netVisual_embeddingPairwise(cellchat, type = "functional", label.size = 3.5) -->
+<!-- show(plot1) -->
+<!-- ``` -->
+<!-- ```{r , fig.height=10, echo=FALSE} -->
+<!-- plot1 <- CellChat::rankSimilarity(cellchat, type = "functional") -->
+<!-- show(plot1) -->
+<!-- ``` -->
+
+<!-- ```{r Structural annotation, fig.height=15, echo=FALSE} -->
+<!-- # cellchat <- computeNetSimilarityPairwise(cellchat, type = "structural") -->
+<!-- # cellchat <- netEmbedding(cellchat, type = "structural") -->
+<!-- # cellchat <- netClustering(cellchat, type = "structural") -->
+<!-- # # Visualization in 2D-space -->
+<!-- # netVisual_embeddingPairwise(cellchat, type = "structural", label.size = 3.5) -->
+<!-- ``` -->
+
+<!-- ```{r, fig.height=10, echo=FALSE} -->
+<!-- # rankSimilarity(cellchat, type = "structural") -->
+<!-- ``` -->
+
+
+
+
+
+```{r, fig.width=15, echo=FALSE}
+# cellchat@meta$datasets = factor(cellchat@meta$datasets, levels = c("OA", "RA")) # set factor level
+# plotGeneExpression(cellchat, signaling = "CXCL", split.by = "datasets", colors.ggplot = T, type = "violin")
+```
+
+```{r, echo=FALSE}
+# Seurat_obj <- readr::read_rds(file.path(processedDir, "ZhangData_Seurat_synovialsamples_rna_processed.rds"))
+# Seurat::Idents(Seurat_obj) <- "treatment"
+# 
+# Seurat::VlnPlot(Seurat_obj, features = c("APOE", "BTLA"), group.by = "treatment", pt.size = 0)
+```
+
+<details markdown='1'><summary>Session Info</summary>
+```{r Session Info 2, echo=FALSE, results='hide'}
+print("\n Session Information:")
+sessioninfo::session_info(dependencies = NA, pkgs = "attached")
+```
+</details>

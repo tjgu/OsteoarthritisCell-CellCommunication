@@ -1,0 +1,376 @@
+---
+title: "CellChat Analysis on OA samples"
+author: "VBRI Bioinformatics Core"
+date: "`r Sys.Date()`"
+output: 
+  html_notebook:
+    toc: true
+    toc_float:
+      collapsed: true
+    code_folding: "none"
+---
+
+<style>
+  #TOC::before {
+    content: "Table of contents";
+    display: block;
+    text-align: center;
+    font-weight: bold;
+    font-size: 24px;  /* Adjust the font size here */
+    color: #CC1B56;   /* Set the text color to #CC1B56 */
+    width: 100%;
+    height: 20px; /* Height will be based on your font size */
+    margin-bottom: 15px; /* Space below the title */
+  }
+</style>
+
+<style type="text/css">
+.main-container {
+  max-width: 90% !important;
+  margin: auto;
+}
+</style>
+
+<style>
+.list-group-item.active, .list-group-item.active:focus, .list-group-item.active:hover {
+    background-color: #CC1B56;
+    color: #ffffff;
+}
+.list-group-item {
+    color: #CC1B56; /* Non-active TOC text color */
+}
+</style>
+
+<div style="text-align: right; margin-top: -80px; margin-bottom: 20px;">
+  <a href="https://www.example.com" target="_blank">
+    <img src="https://versiti-org-authoring.azurewebsites.net/getmedia/45ae87fa-351f-4e31-9ddc-5e978b002daa/versiti-logo-4c.jpg" 
+         style="height: 60px;" />
+  </a>
+</div>
+
+<style>
+  .nav-pills>li>a {
+    color: #CC1B56; /* Non-active tab text color */
+    }
+
+  .nav-pills>li>a:hover, .nav-pills>li>a:focus, .nav-pills>li.active>a,     .nav-pills>li.active>a:hover, .nav-pills>li.active>a:focus{
+     background-color: #CC1B56;
+     color: #ffffff;
+     }
+</style>
+
+<style>
+  #header .btn-group {
+    display: none;
+  }
+</style>
+
+<div style="margin-bottom: 60px;"></div>
+
+```{r Initialize script and options, echo=FALSE}
+cat("\014")
+rm(list=ls())
+```
+
+```{r Load libraries, echo=FALSE, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(glue)
+library(progress)
+library(lubridate)
+
+library(Seurat)
+library(CellChat)
+library(openxlsx)
+```
+
+```{r Define directories, echo=FALSE}
+mainDir <- "/scratch/g/tgu/svenkatesan/Lochhead_lab/cellchat"
+inputDir <- file.path(mainDir, "inputfiles")
+rawDir <- file.path(inputDir, "raw")
+processedDir <- file.path(inputDir, "processed")
+resultsDir <- file.path(mainDir, "results")
+```
+
+```{r Set global options, echo=FALSE}
+options(repr.plot.width=15, repr.plot.height=8)
+# print(glue("Start time: {format(now(), '%d %b %Y %H:%M:%S')}"))
+```
+
+```{r Main script wf, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all'}
+Seurat_obj <- readr::read_rds(file.path(processedDir, "ZhangData_Seurat_synovialsamples_rna_consolidated.rds"))
+```
+
+```{r Read data, echo=FALSE, include=FALSE}
+Seurat_obj@meta.data <- Seurat_obj@meta.data %>%
+  dplyr::mutate(cluster_name = forcats::fct_drop(cell_type_collapsed),
+                sample = forcats::fct_drop(sample),
+                samples = sample)
+cellChat_obj <- CellChat::createCellChat(object = Seurat_obj, group.by = "cell_type_collapsed", assay = "RNA")
+```
+
+## Cellchat DB Summary
+```{r Summary of database, echo=FALSE}
+CellChatDB <- CellChatDB.human # use CellChatDB.mouse if running on mouse data
+# CellChat::showDatabaseCategory(CellChatDB)
+
+show(table(CellChatDB$interaction$annotation))
+
+CellChatDB.use <- CellChat::subsetDB(CellChatDB)
+cellChat_obj@DB <- CellChatDB.use
+
+CellChat::showDatabaseCategory(CellChatDB.use)
+```
+
+```{r Calculate overexpression, echo=FALSE, include=FALSE}
+cellChat_obj <- CellChat::subsetData(cellChat_obj)
+
+cellChat_obj <- CellChat::identifyOverExpressedGenes(cellChat_obj)
+cellChat_obj <- CellChat::identifyOverExpressedInteractions(cellChat_obj)
+```
+
+
+```{r Compute pathway network, echo=FALSE, include=FALSE}
+start_time <- Sys.time()
+cellChat_obj <- CellChat::computeCommunProb(cellChat_obj, type = "triMean")
+cellChat_obj <- CellChat::filterCommunication(cellChat_obj, min.cells = 10)
+glue('Time to run function: {round(difftime(Sys.time(), start_time, units = "secs"), 2)/60} minutes')
+
+df.net <- CellChat::subsetCommunication(cellChat_obj)
+```
+
+```{r Compute pathway level communication, echo=FALSE}
+cellChat_obj <- CellChat::computeCommunProbPathway(cellChat_obj)
+cellChat_obj <- CellChat::aggregateNet(cellChat_obj)
+
+df.netP <- cellChat_obj@netP$prob %>% as.data.frame.table() %>%
+  dplyr::rename_all(~c("source", "target", "pathway_name", "prob")) %>%
+  dplyr::filter(prob>0)
+```
+
+```{r Add metadata, echo=FALSE}
+meta <- Seurat_obj@meta.data %>% dplyr::select(cell_type, cell_type_collapsed) %>% dplyr::distinct() 
+df.net <- df.net %>%
+  dplyr::left_join(meta %>% dplyr::rename(source_celltype = cell_type),
+                   by = c("source" = "cell_type_collapsed")) %>%
+  dplyr::left_join(meta %>% dplyr::rename(target_celltype = cell_type),
+                   by = c("target" = "cell_type_collapsed"))
+
+df.netP <- df.netP %>%
+  dplyr::left_join(meta %>% dplyr::rename(source_celltype = cell_type),
+                   by = c("source" = "cell_type_collapsed")) %>%
+  dplyr::left_join(meta %>% dplyr::rename(target_celltype = cell_type),
+                   by = c("target" = "cell_type_collapsed"))
+```
+
+```{r Compute graph centrality metrics, echo=FALSE, include=FALSE}
+cellChat_obj <- netAnalysis_computeCentrality(cellChat_obj, slot.name = "netP")
+cellChat_obj <- netAnalysis_computeCentrality(cellChat_obj, slot.name = "net")
+```
+
+## Summary of interactions {.tabset .tabset-pills .tabset-fade}
+### All Ligand-receptor pairs
+```{r Summarize interactions, echo=FALSE}
+show(df.net  %>% dplyr::filter(prob >=0.05) %>%
+       dplyr::select(c("source", "target")) %>%
+       table() %>% as.data.frame() %>%
+       dplyr::left_join(meta %>% dplyr::rename(source_celltype = cell_type),
+                        by = c("source" = "cell_type_collapsed")) %>%
+       dplyr::left_join(meta %>% dplyr::rename(target_celltype = cell_type),
+                        by = c("target" = "cell_type_collapsed")) %>%
+       dplyr::arrange(desc(Freq)) %>%
+       dplyr::filter(Freq > 0) %>%
+       dplyr::select(c("source", "source_celltype", "target", "target_celltype", "Freq")) %>%
+       dplyr::rename(Number_of_interactions = Freq) %>%
+       DT::datatable(caption = htmltools::tags$caption(style = 'caption-side: top; text-align: left; font-weight: bold;',
+                                                       "Frequency of unique interactions between source and target (prob >= 0.05)")))
+```
+
+### Pathway level
+```{r Summarize pathway interactions, echo=FALSE, include=TRUE}
+show(df.netP %>% dplyr::filter(prob >=0.05) %>%
+       dplyr::select(c("source", "target")) %>%
+       table() %>% as.data.frame() %>%
+       dplyr::left_join(meta %>% dplyr::rename(source_celltype = cell_type),
+                        by = c("source" = "cell_type_collapsed")) %>%
+       dplyr::left_join(meta %>% dplyr::rename(target_celltype = cell_type),
+                        by = c("target" = "cell_type_collapsed")) %>%
+       dplyr::arrange(desc(Freq)) %>%
+       dplyr::filter(Freq > 0) %>%
+       dplyr::select(c("source", "source_celltype", "target", "target_celltype", "Freq")) %>%
+       dplyr::rename(Number_of_pathways = Freq) %>%
+       DT::datatable(caption = htmltools::tags$caption(style = 'caption-side: top; text-align: left; font-weight: bold;',
+                                                       "Frequency of unique significant pathways between source and target (prob >= 0.05)")))
+```
+
+```{r, echo=FALSE, include=FALSE}
+pathway_summary <- table(df.netP %>% dplyr::filter(prob >=0.05) %>% dplyr::select(source_celltype, target_celltype, pathway_name)) %>%
+  as.data.frame() %>% dplyr::arrange(desc(Freq)) %>% dplyr::filter(Freq > 0)
+```
+
+## Signaling patterns {.tabset .tabset-fade .tabset-pills}
+### Pathway specific signals
+This plot shows the cell types and the pathways that are most involved in the incoming pattern (reciever) and outgoing pattern (sender). This is useful to identify which pathway is most involved in outgoing or incoming patterns for each cell type.
+```{r overall signalling pattern - pathways, fig.height=15, fig.width=15, echo=FALSE}
+ht1 <- netAnalysis_signalingRole_heatmap(cellChat_obj, pattern = "outgoing", width = 15, height = 30, slot.name = "netP")
+ht2 <- netAnalysis_signalingRole_heatmap(cellChat_obj, pattern = "incoming", width = 15, height = 30, slot.name = "netP")
+show(ht1)
+show(ht2)
+```
+### Centrality of cell types
+```{r overall signalling pattern - genes, fig.height=10, fig.width=10, echo=FALSE}
+gg1 <- netAnalysis_signalingRole_scatter(cellChat_obj)
+show(gg1)
+```
+
+```{r Save cellchat results, echo=FALSE}
+wb <- createWorkbook()
+addWorksheet(wb, "All Interactions")
+writeData(wb, "All Interactions", df.net)
+addWorksheet(wb, "All Pathways")
+writeData(wb, "All Pathways", df.netP)
+addWorksheet(wb, "Sig Pathway Frequency")
+writeData(wb, "Sig Pathway Frequency", pathway_summary)
+
+# Save workbook
+saveWorkbook(wb, file.path(processedDir, "CellChat_results.xlsx"), overwrite = TRUE)
+```
+
+## Visualization of selected cell groups {.tabset}
+
+These plots identify interactions which are most significant between a pair of cell types.
+```{r Choose cell types, fig.height=9, echo=FALSE, results='asis', fig.keep='all'}
+cell_types <- unique(cellChat_obj@meta$cell_type)
+cell_type_pairs <- expand.grid(source = cell_types, target = cell_types, stringsAsFactors = FALSE)
+cell_type_pairs <- cell_type_pairs[cell_type_pairs$source != cell_type_pairs$target, ]
+
+for (i in seq_len(nrow(cell_type_pairs))) {
+  source_ct <- cell_type_pairs$source[i]
+  target_ct <- cell_type_pairs$target[i]
+  
+  cat("### ", source_ct, " → ", target_ct, "\n")
+  fname <- glue::glue("{file.path(resultsDir, 'interactions', paste(source_ct, '_', target_ct, sep=''))}.png")
+  png(fname, width=1000, height=1000)
+  meta_1 <- unique(forcats::fct_drop(cellChat_obj@meta$cluster_name[cellChat_obj@meta$cell_type %in% c(source_ct)]))
+  meta_2 <- unique(forcats::fct_drop(cellChat_obj@meta$cluster_name[cellChat_obj@meta$cell_type %in% c(target_ct)]))
+
+  plot1 <- netVisual_bubble(cellChat_obj, sources.use = levels(meta_1), targets.use = levels(meta_2), remove.isolate = TRUE, title.name = glue::glue("Significant interactions from {source_ct} to {target_ct}"))
+  print(plot1)
+  dev.off()
+  cat(glue('![]({fname})\n'))
+  cat('\n\n')
+}
+```
+
+## Visualization of selected pathways {.tabset .tabset-fade .tabset-pills}
+Here, only some pathways are shown with most number of significant interactions overall.
+
+1. The overall signaling role plot visualizes each pathway and what role (sender, reciever, mediator or influencer) they perform in the communication between cells in a cell type.
+2. Interaction of cell types plot identifies where the genes in this pathway are aiding in communicating (pair of cell types).
+3. Contribution of ligand-receptor pairs identifies within the pathway, the interaction which are most significant.
+```{r Define cell groups, echo=FALSE}
+cell_groups <- cellChat_obj@meta %>% dplyr::group_by(cell_type) %>%
+  dplyr::summarise(groups = list(unique(as.character(cluster_name))), .groups = "drop") %>%
+  tibble::deframe()
+```
+
+### COLLAGEN pathway {.tabset .tabset-fade}
+#### Overall signaling role
+```{r overall pathway role - 1, echo=FALSE, fig.height=6}
+pathways = "COLLAGEN"
+plot1 <- netAnalysis_signalingRole_network(cellChat_obj, signaling = pathways, width = 15, height = 9, font.size = 10)
+```
+
+#### Interaction of cell types
+```{r cell type interaction - 1, fig.height=9, echo=FALSE}
+plot1 <- netVisual_heatmap(cellChat_obj, signaling = pathways, remove.isolate = TRUE)
+show(plot1)
+```
+#### Contribution of ligand-receptor pairs 
+```{r LR contribution - 1, echo=FALSE, fig.height=9}
+plot1 <- netAnalysis_contribution(cellChat_obj, signaling = pathways)
+show(plot1)
+```
+### LAMININ pathway {.tabset .tabset-fade}
+#### Overall signaling role
+```{r overall pathway role - 2, echo=FALSE, fig.height=6}
+pathways = "LAMININ"
+plot1 <- netAnalysis_signalingRole_network(cellChat_obj, signaling = pathways, width = 15, height = 9, font.size = 10)
+```
+
+#### Interaction of cell types
+```{r cell type interaction - 2, fig.height=9, echo=FALSE}
+plot1 <- netVisual_heatmap(cellChat_obj, signaling = pathways, remove.isolate = TRUE)
+show(plot1)
+```
+#### Contribution of ligand-receptor pairs 
+```{r LR contribution - 2, echo=FALSE, fig.height=9}
+plot1 <- netAnalysis_contribution(cellChat_obj, signaling = pathways)
+show(plot1)
+```
+
+### FN1 pathway {.tabset .tabset-fade}
+#### Overall signaling role
+```{r overall pathway role - 3, echo=FALSE, fig.height=6}
+pathways = "FN1"
+plot1 <- netAnalysis_signalingRole_network(cellChat_obj, signaling = pathways, width = 15, height = 9, font.size = 10)
+```
+
+#### Interaction of cell types
+```{r cell type interaction - 3, fig.height=9, echo=FALSE}
+plot1 <- netVisual_heatmap(cellChat_obj, signaling = pathways, remove.isolate = TRUE)
+show(plot1)
+```
+#### Contribution of ligand-receptor pairs 
+```{r LR contribution - 3, echo=FALSE, fig.height=9}
+plot1 <- netAnalysis_contribution(cellChat_obj, signaling = pathways)
+show(plot1)
+```
+
+### CXCL pathway {.tabset .tabset-fade}
+#### Overall signaling role
+```{r overall pathway role - 4, echo=FALSE, fig.height=6}
+pathways = "CXCL"
+plot1 <- netAnalysis_signalingRole_network(cellChat_obj, signaling = pathways, width = 15, height = 9, font.size = 10)
+```
+
+#### Interaction of cell types
+```{r cell type interaction - 4, fig.height=9, echo=FALSE}
+plot1 <- netVisual_heatmap(cellChat_obj, signaling = pathways, remove.isolate = TRUE)
+show(plot1)
+```
+#### Contribution of ligand-receptor pairs 
+```{r LR contribution - 4, echo=FALSE, fig.height=9}
+plot1 <- netAnalysis_contribution(cellChat_obj, signaling = pathways)
+show(plot1)
+```
+
+### MHC-II pathway {.tabset .tabset-fade}
+#### Overall signaling role
+```{r overall pathway role - 5, echo=FALSE, fig.height=6}
+pathways = "MHC-II"
+plot1 <- netAnalysis_signalingRole_network(cellChat_obj, signaling = pathways, width = 15, height = 9, font.size = 10)
+```
+
+#### Interaction of cell types
+```{r cell type interaction - 5, fig.height=9, echo=FALSE}
+plot1 <- netVisual_heatmap(cellChat_obj, signaling = pathways, remove.isolate = TRUE)
+show(plot1)
+```
+#### Contribution of ligand-receptor pairs 
+```{r LR contribution - 5, echo=FALSE, fig.height=9}
+plot1 <- netAnalysis_contribution(cellChat_obj, signaling = pathways)
+show(plot1)
+```
+
+```{r Save cellchat object, include=FALSE}
+saveRDS(cellChat_obj, file.path(processedDir, "ZhangData_Seurat_synovialsamples_cellchat.rds"))
+```
+
+## Script summary
+
+<details markdown='1'><summary>Session Info</summary>
+```{r Session Info 2, echo=FALSE}
+print("\n Session Information:")
+sessioninfo::session_info(dependencies = NA, pkgs = "attached")
+```
+</details>

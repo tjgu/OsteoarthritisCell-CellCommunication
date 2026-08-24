@@ -1,0 +1,352 @@
+---
+title: "CellChat Analysis on OA samples"
+author: "VBRI Bioinformatics Core"
+date: "`r Sys.Date()`"
+output: 
+  html_notebook:
+    toc: true
+    toc_float:
+      collapsed: true
+    code_folding: "none"
+---
+
+<style>
+  #TOC::before {
+    content: "Table of contents";
+    display: block;
+    text-align: center;
+    font-weight: bold;
+    font-size: 24px;  /* Adjust the font size here */
+    color: #CC1B56;   /* Set the text color to #CC1B56 */
+    width: 100%;
+    height: 20px; /* Height will be based on your font size */
+    margin-bottom: 15px; /* Space below the title */
+  }
+</style>
+
+<style type="text/css">
+.main-container {
+  max-width: 90% !important;
+  margin: auto;
+}
+</style>
+
+<style>
+.list-group-item.active, .list-group-item.active:focus, .list-group-item.active:hover {
+    background-color: #CC1B56;
+    color: #ffffff;
+}
+.list-group-item {
+    color: #CC1B56; /* Non-active TOC text color */
+}
+</style>
+
+<div style="text-align: right; margin-top: -80px; margin-bottom: 20px;">
+  <a href="https://www.example.com" target="_blank">
+    <img src="https://versiti-org-authoring.azurewebsites.net/getmedia/45ae87fa-351f-4e31-9ddc-5e978b002daa/versiti-logo-4c.jpg" 
+         style="height: 60px;" />
+  </a>
+</div>
+
+<style>
+  .nav-pills>li>a {
+    color: #CC1B56; /* Non-active tab text color */
+    }
+
+  .nav-pills>li>a:hover, .nav-pills>li>a:focus, .nav-pills>li.active>a,     .nav-pills>li.active>a:hover, .nav-pills>li.active>a:focus{
+     background-color: #CC1B56;
+     color: #ffffff;
+     }
+</style>
+<div style="margin-bottom: 60px;"></div>
+
+```{r Initialize script and options, echo=FALSE}
+cat("\014")
+rm(list=ls())
+```
+
+```{r Load libraries, echo=FALSE, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(glue)
+library(progress)
+library(lubridate)
+
+library(Seurat)
+library(CellChat)
+```
+
+```{r Define directories, echo=FALSE}
+mainDir <- "/scratch/g/tgu/svenkatesan/Lochhead_lab/cellchat"
+inputDir <- file.path(mainDir, "inputfiles")
+rawDir <- file.path(inputDir, "raw")
+processedDir <- file.path(inputDir, "processed")
+resultsDir <- file.path(mainDir, "results")
+```
+
+```{r Set global options, echo=FALSE}
+options(repr.plot.width=15, repr.plot.height=8)
+print(glue("Start time: {format(now(), '%d %b %Y %H:%M:%S')}"))
+```
+
+```{r Main script wf, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all'}
+Seurat_obj <- readr::read_rds(file.path(processedDir, "ZhangData_Seurat_synovialsamples_rna_processed.rds"))
+Seurat::Idents(Seurat_obj) <- "treatment"
+Seurat_obj <- subset(Seurat_obj, idents = c("osteoarthritis control"))
+```
+
+```{r Read annotated reference file, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all'}
+reference_celltypes_files <- readr::read_rds(file.path(rawDir, "Zhang Data", "all_cells_reference.rds"))
+
+rows_in_reference <- match(row.names(Seurat_obj@meta.data),
+                           row.names(reference_celltypes_files$meta_data))
+reference_celltypes_files_subset <- reference_celltypes_files
+reference_celltypes_files_subset$meta_data <- reference_celltypes_files$meta_data[rows_in_reference,]
+reference_celltypes_files_subset$R <- reference_celltypes_files$R[,rows_in_reference]
+reference_celltypes_files_subset$Z_orig <- reference_celltypes_files$Z_orig[,rows_in_reference]
+reference_celltypes_files_subset$Z_corr <- reference_celltypes_files$Z_corr[,rows_in_reference]
+reference_celltypes_files_subset$umap$embedding <- reference_celltypes_files$umap$embedding[rows_in_reference,]
+
+umap_ref <- reference_celltypes_files_subset$umap$embedding
+row.names(umap_ref) <- row.names(reference_celltypes_files_subset$meta_data)
+
+Seurat_obj[["umap_ref"]] <- Seurat::CreateDimReducObject(embeddings = umap_ref,
+                                                         key = "UMAPREF_", assay = "RNA")
+Seurat_obj@meta.data$cluster_name_2 <- reference_celltypes_files_subset$meta_data$cluster_name
+```
+
+```{r Consolidate cell types, echo=FALSE}
+cell_types_list <- list(
+  ## B cells
+  `B cells` = c("B-0: CD24+CD27+CD11b+ switched memory", "B-1: CD24++CD27+IgM+ unswitched memory", "B-2: IgM+IgD+TCL1A+ naive",
+                                      "B-3: IgM+IgD+CD1c+ MZ-like", "B-4: AICDA+BCL6+ GC-like", "B-5: CD11c+LAMP1+ ABC"),
+  `Plasma` = c("B-6: IgM+ plasma", "B-7: HLA-DR+IgG+ plasmablast", "B-8: IgG1+IgG3+ plasma"),
+  
+  ## Natural Killer cells
+  `CD56dim CD16+` = c("NK-0: CD56dim CD16+ IFNG-", "NK-1: CD56dim CD16+ IFNG+CD160+", "NK-2: CD56dim CD16+ IFNG+CD160-"),
+  `CD56bright CD16- NK` = c("NK-4: CD56bright CD16- GZMA+CD160+", "NK-5: CD56bright CD16- GZMA+CD69+", "NK-6: CD56bright CD16- GNLY+", "NK-7: CD56bright CD16- GNLY+CD69+"),
+  `MT-high` = c("NK-9: MT-high"),
+  `PCNA+ Proliferating` = c("NK-10: PCNA+ Proliferating"),
+  `MKI67+ Proliferating` = c("NK-11: MKI67+ Proliferating"),
+  `IL7R+ ILC` = c("NK-12: IL7R+ ILC", "NK-13: IL7R+CD161+ ILC"),
+  
+  ## Endothelial cells
+  `SPARC+ capillary` = c("E-0: SPARC+ capillary"),
+  `LIFR+ venular` = c("E-1: LIFR+ venular"),
+  `ICAM1+ venular` = c("E-2: ICAM1+ venular"),
+  `NOTCH4+ arteriolar` = c("E-3: NOTCH4+ arteriolar"),
+  `Lymphatic` = c("E-4: Lymphatic"),
+  
+  ## Mural cells
+  `Mural` = c("Mu-0: Mural"),
+  
+  ## Fibroblasts
+  `PRG4+ lining` = c("F-0: PRG4+ CLIC5+ lining", "F-1: PRG4+ lining"),
+  `CD34+ sublining` = c("F-2: CD34+ sublining"),
+  `POSTN+ sublining` = c("F-3: POSTN+ sublining"),
+  `DKK3+ sublining` = c("F-4: DKK3+ sublining"),
+  `CD74-hi sublining` = c("F-5: CD74-hi sublining"),
+  `CXCL12+ SFRP1+ sublining` = c("F-6: CXCL12+ SFRP1+ sublining"),
+  `NOTCH3+ sublining` = c("F-7: NOTCH3+ sublining"),
+  `RSPO3+ intermediate` = c("F-8: RSPO3+ intermediate"),
+  
+  ## Myeloid cells
+  `MERTK+ myeloid` = c("M-0: MERTK+ SELENOP+ LYVE1+", "M-1: MERTK+ SELENOP+ LYVE1-", "M-2: MERTK+ S100A8+", "M-3: MERTK+ HBEGF+"),
+  `SPP1+ macrophages` = c("M-4: SPP1+"),
+  `C1QA+ macrophages` = c("M-5: C1QA+"),
+  `STAT1+ CXCL10+ macrophages` = c("M-6: STAT1+ CXCL10+"),
+  `IL1B+ FCN1+ HBEGF+ monocyte` = c("M-7: IL1B+ FCN1+ HBEGF+"),
+  `PLCG2+ macrophages` = c("M-8: PLCG2+"),
+  `DC` = c("M-9: DC3", "M-10: DC2", "M-11: CD16+/DC4", "M-12: DC1", "M-14: LAMP3+"),
+  `pDC` = c("M-13: pDC"),
+  
+  ## T cells
+  `CD4+ memory` = c("T-0: CD4+ IL7R+ memory", "T-1: CD4+ CD161+ memory", "T-2: CD4+ IL7R+CCR5+ memory", "T-5: CD4+ GZMK+ memory", "T-6: CD4+ memory", "T-11: CD4+ CD146+ memory"),
+  `Other CD4+` = c("T-3: CD4+ Tfh/Tph", "T-7: CD4+ Tph", "T-4: CD4+ naive", "T-10: CD4+ OX40+NR3C1+", "T-12: CD4+ GNLY+"),
+  # `CD4+ Tfh/Tph` = c("T-3: CD4+ Tfh/Tph", "T-7: CD4+ Tph"),
+  # `CD4+ naive` = c("T-4: CD4+ naive"),
+  `CD4 Treg` = c("T-8: CD4+ CD25-high Treg", "T-9: CD4+ CD25-low Treg"),
+  # `CD4+ OX40+NR3C1+` = c("T-10: CD4+ OX40+NR3C1+"),
+  # `CD4+ GNLY+` = c("T-12: CD4+ GNLY+"),
+  `CD8+ memory` = c("T-13: CD8+ GZMK/B+ memory", "T-14: CD8+ GZMK+ memory"),
+  `Other CD8+` = c("T-15: CD8+ GZMB+/TEMRA", "T-16: CD8+ CD45ROlow/naive", "T-17: CD8+ activated/NK-like"),
+  # `CD8+ GZMB+/TEMRA` = c("T-15: CD8+ GZMB+/TEMRA"),
+  # `CD8+ CD45ROlow/naive` = c("T-16: CD8+ CD45ROlow/naive"),
+  # `CD8+ activated/NK-like` = c("T-17: CD8+ activated/NK-like"),
+  `Proliferating T` = c("T-18: Proliferating"),
+  `MT-high (low quality)` = c("T-19: MT-high (low quality)"),
+  `CD38+ T` = c("T-20: CD38+"),
+  `Innate-like` = c("T-21: Innate-like"),
+  `Vdelta` = c("T-22: Vdelta1", "T-23: Vdelta2")
+)
+
+Seurat_obj@meta.data  <- Seurat_obj@meta.data %>%
+  dplyr::mutate(cell_type_collapsed = fct_collapse(cluster_name, !!!cell_types_list))
+
+Seurat::Idents(Seurat_obj) <- "cell_type"
+```
+
+## Cell Type plots {.tabset .tabset-pills .tabset-fade}
+### T cells
+```{r Plot T cells, echo=FALSE, fig.height=7, fig.width=12}
+cell_type_highlight <- Seurat::WhichCells(Seurat_obj, expression = cell_type == "T cell")
+plot1 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.rna", group.by = c("cell_type_collapsed"), cells = cell_type_highlight, ncol = 1, shuffle = TRUE, pt.size=1) &
+  ggplot2::theme(legend.text=element_text(size=20))
+show(table(Seurat_obj@meta.data[cell_type_highlight, "cell_type_collapsed"]) |> (\(x) x[x > 0])() %>% as.data.frame() %>% dplyr::arrange(desc(Freq)))
+show(plot1)
+```
+
+```{r Identify Vdelta, echo=FALSE, fig.width=20, fig.height=15}
+cell_type_highlight_2 <- Seurat::WhichCells(Seurat_obj, expression = cell_type_collapsed == "Vdelta")
+plot1 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.rna", group.by = c("cell_type_collapsed"), cells = cell_type_highlight, cells.highlight = cell_type_highlight_2, ncol = 3, shuffle = TRUE, pt.size=1) &
+  ggplot2::theme(legend.text=element_text(size=20))
+plot2 <- Seurat::FeaturePlot(Seurat_obj, reduction = "umap.rna", features = c("TRDC", "TRGC1", "TRGC2", "TRDV1", "TRDV2"), cells = cell_type_highlight, ncol = 3, pt.size=1) &
+  ggplot2::theme(legend.text=element_text(size=20))
+
+show(patchwork::wrap_plots(plot1, plot2, ncol = 1))
+```
+
+### B cells
+```{r Plot B cells, echo=FALSE, fig.height=7, fig.width=12}
+cell_type_highlight <- Seurat::WhichCells(Seurat_obj, expression = cell_type == "B cell")
+plot1 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.rna", group.by = c("cell_type_collapsed"), cells = cell_type_highlight, ncol = 1, shuffle = TRUE, pt.size=1) &
+  ggplot2::theme(legend.text=element_text(size=20))
+show(table(Seurat_obj@meta.data[cell_type_highlight, "cell_type_collapsed"]) |> (\(x) x[x > 0])() %>% as.data.frame() %>% dplyr::arrange(desc(Freq)))
+show(plot1)
+```
+### Fibroblasts
+```{r Plot fibroblast cells, echo=FALSE, fig.height=7, fig.width=12}
+cell_type_highlight <- Seurat::WhichCells(Seurat_obj, expression = cell_type == "Fibroblast")
+plot1 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.rna", group.by = c("cell_type_collapsed"), cells = cell_type_highlight, ncol = 1, shuffle = TRUE, pt.size=1) &
+  ggplot2::theme(legend.text=element_text(size=20))
+show(table(Seurat_obj@meta.data[cell_type_highlight, "cell_type_collapsed"]) |> (\(x) x[x > 0])() %>% as.data.frame() %>% dplyr::arrange(desc(Freq)))
+show(plot1)
+```
+
+### Endothelial
+```{r Plot endothelial cells, echo=FALSE, fig.height=7, fig.width=12}
+cell_type_highlight <- Seurat::WhichCells(Seurat_obj, expression = cell_type == "Endothelial")
+plot1 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.rna", group.by = c("cell_type_collapsed"), cells = cell_type_highlight, ncol = 1, shuffle = TRUE, pt.size=1) &
+  ggplot2::theme(legend.text=element_text(size=20))
+show(table(Seurat_obj@meta.data[cell_type_highlight, "cell_type_collapsed"]) |> (\(x) x[x > 0])() %>% as.data.frame() %>% dplyr::arrange(desc(Freq)))
+show(plot1)
+```
+
+### Myeloid
+```{r Plot myeloid cells, echo=FALSE, fig.height=7, fig.width=12}
+cell_type_highlight <- Seurat::WhichCells(Seurat_obj, expression = cell_type == "Myeloid")
+plot1 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.rna", group.by = c("cell_type_collapsed"), cells = cell_type_highlight, ncol = 1, shuffle = TRUE, pt.size=1) &
+  ggplot2::theme(legend.text=element_text(size=20))
+show(table(Seurat_obj@meta.data[cell_type_highlight, "cell_type_collapsed"]) |> (\(x) x[x > 0])() %>% as.data.frame() %>% dplyr::arrange(desc(Freq)))
+show(plot1)
+```
+
+### NK
+```{r Plot NK cells, echo=FALSE, fig.height=7, fig.width=12}
+cell_type_highlight <- Seurat::WhichCells(Seurat_obj, expression = cell_type == "NK")
+plot1 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.rna", group.by = c("cell_type_collapsed"), cells = cell_type_highlight, ncol = 1, shuffle = TRUE, pt.size=1) &
+  ggplot2::theme(legend.text=element_text(size=20))
+show(table(Seurat_obj@meta.data[cell_type_highlight, "cell_type_collapsed"]) |> (\(x) x[x > 0])() %>% as.data.frame() %>% dplyr::arrange(desc(Freq)))
+show(plot1)
+```
+## Feature Plots {.tabset .tabset-fade .tabset-pills}
+### T cell markers
+```{r, echo=FALSE, fig.height=25, fig.width=15}
+plot1 <- Seurat::FeaturePlot(Seurat_obj, features = c("CD3D", "CD3E", "CD3G",
+                                                      "CD4", "CD8A", "CD8B",
+                                                      "GZMK", "IL2RA", "IL7R",
+                                                      "KLRB1", "GZMB", "MCAM",
+                                                      "FOXP3", "TIMP1"), ncol = 3)
+show(plot1)
+```
+
+
+### Additional T cell markers
+```{r, echo=FALSE, fig.height=30, fig.width=15}
+plot1 <- Seurat::FeaturePlot(Seurat_obj, features = c("CD40LG", "CXCR4", "CTLA4",
+                                                      "GZMA", "KLRD1", "GZMH",
+                                                      "GNLY", "PRF1", "FGFBP2",
+                                                      "CCL4", "CCL5", "CD63",
+                                                      "NKG7", "KLRF1", "PRDM1",
+                                                      "KLRG1", "CXCL12"), ncol = 3)
+show(plot1)
+```
+
+### Wound healing
+```{r, echo=FALSE, fig.height=5, fig.width=15}
+plot1 <- Seurat::FeaturePlot(Seurat_obj, features = c("FN1", "PRG4"), ncol = 3)
+show(plot1)
+```
+
+### Other cell type markers (Macrophages, Endothelial, plasma)
+```{r, echo=FALSE, fig.height=15, fig.width=15}
+plot1 <- Seurat::FeaturePlot(Seurat_obj, features = c("CD68", "THY1", "CD34",
+                                             "PECAM1", "HLA-DRB1", "HLA-DRB5",
+                                             "HLA-DRA", "SDC1"), ncol = 3)
+show(plot1)
+```
+
+### MMPs
+```{r, echo=FALSE, fig.height=35, fig.width=20}
+plot1 <- Seurat::FeaturePlot(Seurat_obj, features = c("MMP23B", "IMMP2L", "MMP16", "IMMP1L",
+                                             "MMP7", "MMP20", "MMP27", "MMP8",
+                                             "MMP10", "MMP1", "MMP3", "MMP12",
+                                             "MMP13", "MMP21", "MMP19", "MMP17",
+                                             "MMP14", "MMP25", "MMP25-AS1", "MMP2",
+                                             "MMP2-AS1", "MMP15", "MMP28", "MMP24OS",
+                                             "MMP24", "MMP9", "MMP11"), ncol = 4)
+show(plot1)
+```
+
+### Blood coagulation pathway
+```{r, echo=FALSE, fig.height=45, fig.width=20}
+plot1 <- Seurat::FeaturePlot(Seurat_obj, features = c("F2", "PROZ", "SERPINF2", "PLAU",
+                                             "SERPINA1", "KNG1", "PLAUR", "TFPI",
+                                             "SERPINB2", "VWF", "ITGA2B", "KLKB1",
+                                             "F10", "PROS1", "SERPINC1", "F12",
+                                             "F2RL3", "PROCR", "PLG", "PLAT",
+                                             "GP1BA", "APP", "F3", "SERPINA10",
+                                             "PROC", "GP9", "THBD", "SERPINE1",
+                                             "F8", "GP5", "F2R", "ITGB3",
+                                             "F7"), ncol = 4)
+show(plot1)
+```
+
+### Complement system pathway
+```{r, echo=FALSE, fig.height=70, fig.width=20}
+plot1 <- Seurat::FeaturePlot(Seurat_obj, features = c("C1QA", "C1QB", "C1QC", "C1R",
+                                             "C1S", "C2", "C3", "C4A",
+                                             "C4B", "C5", "C6", "C7",
+                                             "C8A", "C8G", "C9", "CFB",
+                                             "CFD", "CFP", "COLEC10", "COLEC11",
+                                             "FCN1", "FCN2", "FCN3", "MASP1",
+                                             "MASP2", "MBL2", "C3AR1", "C4BPA",
+                                             "C4BPB", "C5AR1", "CD46", "CD55",
+                                             "CD59", "CD93", "CFH", "CFHR1",
+                                             "CFHR3", "CFHR4", "CFI", "CLU",
+                                             "CR1", "CR2", "CSMD1", "CSMD2",
+                                             "CSMD3", "ELANE", "F2", "ITGAM",
+                                             "ITGAX", "ITGB2", "SERPING1", "VSIG4",
+                                             "VTN"), ncol=4)
+show(plot1)
+```
+
+### TIMPs, TNF superfamily, Vasculitis associated genes, FOS/JUN
+```{r, echo=FALSE, fig.height=25, fig.width=15}
+plot1 <- Seurat::FeaturePlot(Seurat_obj, features = c("ITLN1", "RBP4", "TNFSF10",
+                                             "TNFSF11", "CTSK", "BCL2",
+                                             "VCAM1", "ICAM1", "EDN1",
+                                             "FOS", "JUN", "TIMP1",
+                                             "TIMP2", "TIMP3", "TIMP4"), ncol = 3)
+show(plot1)
+```
+
+```{r Save object, echo=FALSE}
+saveRDS(Seurat_obj, file=file.path(processedDir, "ZhangData_Seurat_synovialsamples_rna_consolidated.rds"))
+```
+
+<details markdown='1'><summary>Session Info</summary>
+```{r Session Info 2, echo=FALSE, results='hide'}
+print("\n Session Information:")
+sessioninfo::session_info(dependencies = NA, pkgs = "attached")
+```
+</details>

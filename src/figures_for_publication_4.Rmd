@@ -1,0 +1,349 @@
+---
+title: "Figures for Publication"
+author: "VBRI Bioinformatics Core"
+date: "`r Sys.Date()`"
+output: 
+  html_notebook:
+    toc: true
+    toc_float:
+      collapsed: true
+    code_folding: "none"
+---
+
+<style>
+  #TOC::before {
+    content: "Table of contents";
+    display: block;
+    text-align: center;
+    font-weight: bold;
+    font-size: 24px;  /* Adjust the font size here */
+    color: #CC1B56;   /* Set the text color to #CC1B56 */
+    width: 100%;
+    height: 20px; /* Height will be based on your font size */
+    margin-bottom: 15px; /* Space below the title */
+  }
+</style>
+
+<style type="text/css">
+.main-container {
+  max-width: 90% !important;
+  margin: auto;
+}
+</style>
+
+<style>
+.list-group-item.active, .list-group-item.active:focus, .list-group-item.active:hover {
+    background-color: #CC1B56;
+    color: #ffffff;
+}
+.list-group-item {
+    color: #CC1B56; /* Non-active TOC text color */
+}
+</style>
+
+<div style="text-align: right; margin-top: -80px; margin-bottom: 20px;">
+  <a href="https://www.example.com" target="_blank">
+    <img src="https://versiti-org-authoring.azurewebsites.net/getmedia/45ae87fa-351f-4e31-9ddc-5e978b002daa/versiti-logo-4c.jpg" 
+         style="height: 60px;" />
+  </a>
+</div>
+
+<style>
+  .nav-pills>li>a {
+    color: #CC1B56; /* Non-active tab text color */
+    }
+
+  .nav-pills>li>a:hover, .nav-pills>li>a:focus, .nav-pills>li.active>a,     .nav-pills>li.active>a:hover, .nav-pills>li.active>a:focus{
+     background-color: #CC1B56;
+     color: #ffffff;
+     }
+</style>
+
+<style>
+  #header .btn-group {
+    display: none;
+  }
+</style>
+
+<div style="margin-bottom: 60px;"></div>
+
+```{r Initialize envirnment, echo=FALSE}
+cat("\014")
+rm(list=ls())
+```
+
+```{r Load libraries, echo=FALSE, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(glue)
+library(progress)
+library(lubridate)
+
+library(CellChat)
+```
+
+```{r Define directories, echo=FALSE}
+mainDir <- "/scratch/g/tgu/svenkatesan/Lochhead_lab/cellchat"
+inputDir <- file.path(mainDir, "inputfiles")
+rawDir <- file.path(inputDir, "raw")
+processedDir <- file.path(inputDir, "processed")
+resultsDir <- file.path(mainDir, "results")
+```
+
+```{r Set global options, echo=FALSE}
+options(repr.plot.width=15, repr.plot.height=8)
+print(glue("Start time: {format(now(), '%d %b %Y %H:%M:%S')}"))
+```
+
+```{r Load data, echo=FALSE}
+cellChat_obj_OA <- readr::read_rds(file.path(processedDir, "ZhangData_Seurat_synovialsamples_cellchat.rds"))
+cellChat_obj_RA <- readr::read_rds(file.path(processedDir, "ZhangData_Seurat_synovialsamples_cellchat_RA.rds"))
+cellChat_obj_combined <- readr::read_rds(file.path(processedDir, "ZhangData_Seurat_synovialsamples_cellchat_combined.rds"))
+```
+
+## Figure 1: T cells to CD34 + , CD74 + Fibroblast in OA {.tabset .tabset-fade .tabset-pills}
+
+```{r Generate data for Plot 1a, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all', fig.width=15, fig.height=7}
+source_ct <- "T cell"
+target_ct <- "Fibroblast"
+
+meta_1 <- unique(forcats::fct_drop(cellChat_obj_OA@meta$cluster_name[cellChat_obj_OA@meta$cell_type %in% c("T cell")]))
+meta_2 <- c("CD74-hi sublining", "CD34+ sublining")
+
+## Check cellChat_obj_OA@LR[["LRsig"]] for accurate pathway names and LR names
+pairLR.use <- CellChat::extractEnrichedLR(cellChat_obj_OA, signaling = c("TGFb", "IFN-II", "TNF", "PARs", "CD40"))
+show(pairLR.use)
+
+signaling_pairs <- data.frame(interaction_name = c("TGFB1_TGFBR1_TGFBR2", "TGFB1_ACVR1_TGFBR1", "IFNG_IFNGR1_IFNGR2", "TNF_TNFRSF1A",
+                                                   "GZMA_PARD3", "CD40LG_ITGA5_ITGB1", "CD40LG_CD40"))
+result <- CellChat::netVisual_bubble(cellChat_obj_OA, sources.use = meta_1, targets.use = meta_2, pairLR.use = signaling_pairs,
+                                    remove.isolate = FALSE, sort.by.source = TRUE,
+                                    title.name = glue::glue("Significant interactions from {source_ct} to {target_ct}"), return.data = TRUE)
+
+df <- result$communication
+color.use <- rev(RColorBrewer::brewer.pal(n = 10, name = "Spectral"))
+values <- c(1, 2, 3)
+names(values) <- c("p > 0.05", "0.01 < p < 0.05", "p < 0.01")
+```
+
+### X-Faceted Plot
+
+```{r Plot with facets - y, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all', fig.width=15, fig.height=3.5}
+radius_range <- c(2, 5)# c(min(df$pval), max(df$pval))
+plot1 <- ggplot2::ggplot(df, ggplot2::aes(x = target, y = interaction_name_2, fill = prob, size = pval)) +
+  ggplot2::geom_point(pch = 21, stroke = 0.5, color = "black") +
+  ggplot2::facet_grid(. ~ source, scales = "free_x", space = "free_x") +
+  ggplot2::scale_radius(range = radius_range,
+                        breaks = sort(unique(df$pval)),
+                        labels = names(values)[values %in% sort(unique(df$pval))],
+                        name = "p-value") +
+  ggplot2::scale_fill_gradientn(colors = colorRampPalette(color.use)(99),
+                                  na.value = "white",
+                                  limits = c(quantile(df$prob, 0, na.rm = TRUE), quantile(df$prob, 1, na.rm = TRUE)),
+                                  breaks = c(quantile(df$prob, 0, na.rm = TRUE), quantile(df$prob, 1, na.rm = TRUE)),
+                                  labels = c("min", "max")) +
+  ggplot2::guides(fill = ggplot2::guide_colourbar(barwidth = 0.5, title = "Commun. Prob.")) +
+  ggplot2::ggtitle(glue::glue("Significant interactions from {source_ct} to {target_ct}")) +
+  ggplot2::theme_linedraw() +
+  ggplot2::theme(panel.grid.major = ggplot2::element_blank(), panel.grid.minor = ggplot2::element_blank(),
+                 axis.text.x = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold"),
+                 axis.title = ggplot2::element_blank(),
+                 plot.title = ggplot2::element_text(hjust = 0.5, size = 10, face = "bold"),
+                 text = ggplot2::element_text(size = 10, face = "bold"),
+                 legend.title = ggplot2::element_text(size = 8, face = "bold"),
+                 legend.text = ggplot2::element_text(size = 6),
+                 strip.text = ggplot2::element_text(size = 8, face = "bold", angle = 0),
+                 panel.spacing = ggplot2::unit(0.15, "lines"))
+
+show(plot1)
+```
+
+### Y-Faceted Plot
+
+```{r Plot with facets - x, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all', fig.width=7, fig.height=7}
+radius_range <- c(2, 5)# c(min(df$pval), max(df$pval))
+plot1 <- ggplot2::ggplot(df, ggplot2::aes(y = target, x = interaction_name_2, fill = prob, size = pval)) +
+  ggplot2::geom_point(pch = 21, stroke = 0.5, color = "black") +
+  ggplot2::facet_grid(source ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  ggplot2::scale_radius(range = radius_range,
+                        breaks = sort(unique(df$pval)),
+                        labels = names(values)[values %in% sort(unique(df$pval))],
+                        name = "p-value") +
+  ggplot2::scale_y_discrete(position = "right") +
+  ggplot2::scale_fill_gradientn(colors = colorRampPalette(color.use)(99),
+                                  na.value = "white",
+                                  limits = c(quantile(df$prob, 0, na.rm = TRUE), quantile(df$prob, 1, na.rm = TRUE)),
+                                  breaks = c(quantile(df$prob, 0, na.rm = TRUE), quantile(df$prob, 1, na.rm = TRUE)),
+                                  labels = c("min", "max")) +
+  ggplot2::guides(fill = ggplot2::guide_colourbar(barwidth = 0.5, title = "Commun. Prob.")) +
+  ggplot2::ggtitle(glue::glue("Significant interactions from {source_ct} to {target_ct}")) +
+  ggplot2::theme_linedraw() +
+  ggplot2::theme(panel.grid.major = ggplot2::element_blank(), panel.grid.minor = ggplot2::element_blank(),
+                 axis.text.x = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold"),
+                 axis.title = ggplot2::element_blank(),
+                 plot.title = ggplot2::element_text(hjust = 0.5, size = 10, face = "bold"),
+                 text = ggplot2::element_text(size = 10, face = "bold"),
+                 legend.title = ggplot2::element_text(size = 8, face = "bold"),
+                 legend.text = ggplot2::element_text(size = 6),
+                 strip.text.y.left = ggplot2::element_text(size = 8, face = "bold", angle = 0),
+                 panel.spacing = ggplot2::unit(0.15, "lines"))
+
+show(plot1)
+```
+
+### Full dotplot
+
+```{r without facets, echo=FALSE, results='hide', message=FALSE, warnings=FALSE, fig.keep='all', fig.width=10, fig.height=5}
+radius_range <- c(2, 5)# c(min(df$pval), max(df$pval))
+plot1 <- ggplot2::ggplot(df, ggplot2::aes(x = source.target, y = interaction_name_2, fill = prob, size = pval)) +
+  ggplot2::geom_point(pch = 21, stroke = 0.5, color = "black") +
+  ggplot2::scale_radius(range = radius_range,
+                        breaks = sort(unique(df$pval)),
+                        labels = names(values)[values %in% sort(unique(df$pval))],
+                        name = "p-value") +
+  ggplot2::scale_fill_gradientn(colors = colorRampPalette(color.use)(99),
+                                  na.value = "white",
+                                  limits = c(quantile(df$prob, 0, na.rm = TRUE), quantile(df$prob, 1, na.rm = TRUE)),
+                                  breaks = c(quantile(df$prob, 0, na.rm = TRUE), quantile(df$prob, 1, na.rm = TRUE)),
+                                  labels = c("min", "max")) +
+  ggplot2::guides(fill = ggplot2::guide_colourbar(barwidth = 0.5, title = "Commun. Prob.")) +
+  ggplot2::ggtitle(glue::glue("Significant interactions from {source_ct} to {target_ct}")) +
+  ggplot2::theme_linedraw() +
+  ggplot2::theme(panel.grid.major = ggplot2::element_blank(), panel.grid.minor = ggplot2::element_blank(),
+                 axis.text.x = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold"),
+                 axis.title = ggplot2::element_blank(),
+                 plot.title = ggplot2::element_text(hjust = 0.5, size = 10, face = "bold"),
+                 text = ggplot2::element_text(size = 10, face = "bold"),
+                 legend.title = ggplot2::element_text(size = 8, face = "bold"),
+                 legend.text = ggplot2::element_text(size = 6))
+
+show(plot1)
+```
+
+## Figure 2: T cells to CD34 + , CD74 + Fibroblast comparing OA and RA {.tabset .tabset-fade .tabset-pills}
+
+```{r, echo=FALSE, fig.width=15, fig.height=5, results='hide', message=FALSE, warnings=FALSE}
+source_ct <- "T cell"
+target_ct <- "Fibroblast"
+
+meta_1 <- unique(forcats::fct_drop(cellChat_obj_combined@meta$cluster_name[cellChat_obj_combined@meta$cell_type %in% c("T cell")]))
+meta_2 <- c("CD74-hi sublining", "CD34+ sublining")
+
+pairLR.use <- CellChat::extractEnrichedLR(cellChat_obj_combined, signaling = c("TGFb", "IFN-II", "TNF", "PARs", "CD40"))
+show(pairLR.use)
+
+signaling_pairs <- data.frame(interaction_name = c("TGFB1_TGFBR1_TGFBR2", "TGFB1_ACVR1_TGFBR1", "IFNG_IFNGR1_IFNGR2", "TNF_TNFRSF1A",
+                                                   "GZMA_PARD3", "CD40LG_ITGA5_ITGB1", "CD40LG_CD40"))
+
+
+result <- netVisual_bubble(cellChat_obj_combined, sources.use = meta_1, targets.use = meta_2, pairLR.use = signaling_pairs,
+                          comparison = c(1, 2), remove.isolate = FALSE, sort.by.source = TRUE, return.data = TRUE)
+
+df <- result$communication
+color.use <- rev(RColorBrewer::brewer.pal(n = 10, name = "Spectral"))
+values <- c(1, 2, 3)
+names(values) <- c("p > 0.05", "0.01 < p < 0.05", "p < 0.01")
+
+# remove.isolate = FALSE, sort.by.source = TRUE, title.name = glue::glue("Significant interactions from {source_ct} to {target_ct}"), return.data = TRUE
+```
+
+### Faceted Plot
+
+```{r Faceted by dataset, echo=FALSE, fig.width=15, fig.height=5}
+radius_range <- c(2, 5)# c(min(df$pval), max(df$pval))
+
+plot1 <- ggplot2::ggplot(df, ggplot2::aes(x = target, y = interaction_name_2, fill = prob, size = pval)) +
+  ggplot2::geom_point(pch = 21, stroke = 0.5, color = "black") +
+  ggplot2::facet_grid(dataset ~ source, scales = "free_x", space = "free_x") +
+  ggplot2::scale_radius(range = radius_range,
+                        breaks = sort(unique(df$pval)),
+                        labels = names(values)[values %in% sort(unique(df$pval))],
+                        name = "p-value") +
+  ggplot2::scale_fill_gradientn(colors = colorRampPalette(color.use)(99),
+                                  na.value = "white",
+                                  limits = c(quantile(df$prob, 0, na.rm = TRUE), quantile(df$prob, 1, na.rm = TRUE)),
+                                  breaks = c(quantile(df$prob, 0, na.rm = TRUE), quantile(df$prob, 1, na.rm = TRUE)),
+                                  labels = c("min", "max")) +
+  ggplot2::guides(fill = ggplot2::guide_colourbar(barwidth = 0.5, title = "Commun. Prob.")) +
+  ggplot2::ggtitle(glue::glue("Significant interactions from {source_ct} to {target_ct}")) +
+  ggplot2::theme_linedraw() +
+  ggplot2::theme(panel.grid.major = ggplot2::element_blank(), panel.grid.minor = ggplot2::element_blank(),
+                 axis.text.x = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold"),
+                 axis.title = ggplot2::element_blank(),
+                 plot.title = ggplot2::element_text(hjust = 0.5, size = 10, face = "bold"),
+                 text = ggplot2::element_text(size = 10, face = "bold"),
+                 legend.title = ggplot2::element_text(size = 8, face = "bold"),
+                 legend.text = ggplot2::element_text(size = 6),
+                 strip.text = ggplot2::element_text(size = 8, face = "bold"),
+                 panel.spacing = ggplot2::unit(0.15, "lines"))
+show(plot1)
+```
+
+### Full dotplot
+
+```{r echo=FALSE, fig.width=15, fig.height=5}
+plot1 <- ggplot2::ggplot(df, ggplot2::aes(x = source.target, y = interaction_name_2, fill = prob, size = pval)) +
+  ggplot2::geom_point(pch = 21, stroke = 0.5, color = "black") +
+  ggplot2::scale_radius(range = radius_range,
+                        breaks = sort(unique(df$pval)),
+                        labels = names(values)[values %in% sort(unique(df$pval))],
+                        name = "p-value") +
+  ggplot2::scale_fill_gradientn(colors = colorRampPalette(color.use)(99),
+                                  na.value = "white",
+                                  limits = c(quantile(df$prob, 0, na.rm = TRUE), quantile(df$prob, 1, na.rm = TRUE)),
+                                  breaks = c(quantile(df$prob, 0, na.rm = TRUE), quantile(df$prob, 1, na.rm = TRUE)),
+                                  labels = c("min", "max")) +
+  ggplot2::guides(fill = ggplot2::guide_colourbar(barwidth = 0.5, title = "Commun. Prob.")) +
+  ggplot2::ggtitle(glue::glue("Significant interactions from {source_ct} to {target_ct}")) +
+  ggplot2::theme_linedraw() +
+  ggplot2::theme(panel.grid.major = ggplot2::element_blank(), panel.grid.minor = ggplot2::element_blank(),
+                 axis.text.x = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5, face = "bold"),
+                 axis.title = ggplot2::element_blank(),
+                 plot.title = ggplot2::element_text(hjust = 0.5, size = 10, face = "bold"),
+                 text = ggplot2::element_text(size = 10, face = "bold"),
+                 legend.title = ggplot2::element_text(size = 8, face = "bold"),
+                 legend.text = ggplot2::element_text(size = 6),
+                 strip.text = ggplot2::element_text(size = 8, face = "bold"),
+                 panel.spacing = ggplot2::unit(0.15, "lines"))
+
+xintercept <- seq(0.5 + length(unique(df$dataset)),
+                  length(unique(df$group.names)) * length(unique(df$dataset)),
+                  by = length(unique(df$dataset)))
+plot1 <- plot1 + ggplot2::geom_vline(xintercept = xintercept, linetype = "dashed", color = "grey60", linewidth = 0.2)
+
+color.text <- c("#6baed6", "#fb6a4a")  # adjust to your preference, one per dataset
+names(color.text) <- unique(df$dataset)
+
+dataset.name.order <- stringr::str_match(levels(df$source.target), "\\(([^)]+)\\)$")[, 2]
+xtick.color <- color.text[dataset.name.order]
+
+plot1 <- plot1 + ggplot2::theme(axis.text.x = ggplot2::element_text(colour = xtick.color, angle = 90, hjust = 1, vjust = 0.5))
+
+show(plot1)
+```
+
+### Chord Diagram (2 plots)
+
+```{r, echo=FALSE, fig.width=10, fig.height=6}
+signaling_pairs <- data.frame(interaction_name = c("TGFB1_TGFBR1_TGFBR2", "TGFB1_ACVR1_TGFBR1", "IFNG_IFNGR1_IFNGR2", "TNF_TNFRSF1A",
+                                                   "GZMA_PARD3", "CD40LG_ITGA5_ITGB1", "CD40LG_CD40"),
+                              pathway_name = NA)
+
+all_ct <- unique(c(as.character(meta_2), as.character(meta_1)))
+colors_use <- setNames(ggsci::pal_d3("category20")(length(all_ct)), all_ct)
+
+plot1 <- netVisual_chord_gene(cellChat_obj_OA, sources.use = meta_1, targets.use = meta_2, slot.name = "net",
+                              lab.cex = 0.8, small.gap = 3.5, transparency = 0.5, color.use = colors_use,
+                              pairLR.use = signaling_pairs, title.name = glue::glue("Signaling in OA"))
+
+plot2 <- netVisual_chord_gene(cellChat_obj_RA, sources.use = meta_1, targets.use = meta_2, slot.name = "net",
+                              lab.cex = 0.8, small.gap = 3.5, color.use = colors_use,
+                              pairLR.use = signaling_pairs, title.name = glue::glue("Signaling in RA"))
+
+```
+
+<details markdown='1'><summary>Session Info</summary>
+```{r Session Info 2, echo=FALSE, results='hide'}
+print("\n Session Information:")
+sessioninfo::session_info(dependencies = NA, pkgs = "attached")
+```
+</details>

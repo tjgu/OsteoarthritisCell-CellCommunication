@@ -1,0 +1,312 @@
+---
+title: "Preprocess OA + EFM samples from Zhang et al"
+author: "VBRI Bioinformatics Core"
+date: "`r Sys.Date()`"
+output: 
+  html_notebook:
+    toc: true
+    toc_float:
+      collapsed: true
+    code_folding: "none"
+---
+
+<style>
+  #TOC::before {
+    content: "Table of contents";
+    display: block;
+    text-align: center;
+    font-weight: bold;
+    font-size: 24px;  /* Adjust the font size here */
+    color: #CC1B56;   /* Set the text color to #CC1B56 */
+    width: 100%;
+    height: 20px; /* Height will be based on your font size */
+    margin-bottom: 15px; /* Space below the title */
+  }
+</style>
+
+<style type="text/css">
+.main-container {
+  max-width: 90% !important;
+  margin: auto;
+}
+</style>
+
+<style>
+.list-group-item.active, .list-group-item.active:focus, .list-group-item.active:hover {
+    background-color: #CC1B56;
+    color: #ffffff;
+}
+.list-group-item {
+    color: #CC1B56; /* Non-active TOC text color */
+}
+</style>
+
+<div style="text-align: right; margin-top: -80px; margin-bottom: 20px;">
+  <a href="https://www.example.com" target="_blank">
+    <img src="https://versiti-org-authoring.azurewebsites.net/getmedia/45ae87fa-351f-4e31-9ddc-5e978b002daa/versiti-logo-4c.jpg" 
+         style="height: 60px;" />
+  </a>
+</div>
+
+<style>
+  .nav-pills>li>a {
+    color: #CC1B56; /* Non-active tab text color */
+    }
+
+  .nav-pills>li>a:hover, .nav-pills>li>a:focus, .nav-pills>li.active>a,     .nav-pills>li.active>a:hover, .nav-pills>li.active>a:focus{
+     background-color: #CC1B56;
+     color: #ffffff;
+     }
+</style>
+<div style="margin-bottom: 60px;"></div>
+
+```{r Initialize script and options, echo=FALSE}
+cat("\014")
+rm(list=ls())
+```
+
+```{r Load libraries, echo=FALSE, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(glue)
+library(progress)
+library(lubridate)
+
+library(Seurat)
+library(DT)
+```
+
+```{r Define directories, echo=FALSE}
+mainDir <- "/scratch/g/tgu/svenkatesan/Lochhead_lab/cellchat"
+inputDir <- file.path(mainDir, "inputfiles")
+rawDir <- file.path(inputDir, "raw")
+processedDir <- file.path(inputDir, "processed")
+resultsDir <- file.path(mainDir, "results")
+```
+
+```{r Set global options, echo=FALSE}
+options(repr.plot.width=15, repr.plot.height=8)
+print(glue("Start time: {format(now(), '%d %b %Y %H:%M:%S')}"))
+```
+
+```{r Read Seurat Object, echo=FALSE}
+Seurat_obj <- readr::read_rds(file.path(processedDir, "ZhangData_Seurat_synovialsamples.rds"))
+```
+## Data summary
+```{r Summarize dataset, echo=FALSE}
+show(DT::datatable(table(Seurat_obj@meta.data[, c("mRNA_run", "treatment", "biopsied")]) %>% as.data.frame() %>% 
+                     dplyr::filter(Freq>0) %>% dplyr::arrange(treatment, biopsied, desc(Freq)), 
+                   caption = htmltools::tags$caption(style = 'caption-side: top; text-align: center; font-weight: bold; color: black; font-size: 16px;',
+                                            glue::glue("Cells in OA + EFM samples")),
+                   filter="top", options = list(pageLength = 16, paging = FALSE)))
+```
+
+## Quality Control
+
+This dataset has already been pre-filtered by the authors and is reasonably filtered. Therefore, no additional quality control steps are required.  
+
+## QC plots {.tabset .tabset-pills}
+
+We show the QC plots grouped by broadly annotated cell types.
+
+### Violin Plots
+```{r QC plots 1, echo=FALSE, fig.width=15}
+Seurat::Idents(Seurat_obj) <- "cell_type"
+plot1 <- Seurat::VlnPlot(Seurat_obj, features = c("nFeature_RNA", "nCount_RNA", "percent.mt"), ncol = 3, layer = "counts", pt.size = FALSE) &
+  ggplot2::theme(axis.text=element_text(size=15))
+plot1 <- mapply(function(x, title) {x + labs(title = title)
+  }, plot1, c("Number of Features", "Total Counts", "Percentage of Mitochondrial Genes"), SIMPLIFY = FALSE)
+show(patchwork::wrap_plots(plot1))
+```
+
+### Scatter plots
+
+B cells seem to have fewer detected genes than other cell types. 
+```{r QC plots 3, echo=FALSE, fig.width=15}
+plot3 <- Seurat::FeatureScatter(Seurat_obj, feature1 = "nCount_RNA", feature2 = "percent.mt")
+plot4 <- Seurat::FeatureScatter(Seurat_obj, feature1 = "nCount_RNA", feature2 = "nFeature_RNA")
+show(patchwork::wrap_plots(plot3, plot4))
+```
+
+### Ribosomal and hemoglobin genes
+
+Ribosomal genes violin plot show that B cells have 2 groups (higher and lower percentages).
+
+```{r QC plots 2, echo=FALSE, fig.width=15}
+plot2 <- Seurat::VlnPlot(Seurat_obj, features = c("percent.ribo", "percent.hb"), ncol = 2, layer = "counts", pt.size = FALSE)
+plot2 <- mapply(function(x, title) {x + labs(title = title)
+  }, plot2, c("Percentage of Ribosomal Genes", "Percentage of hemoglobin Genes"), SIMPLIFY = FALSE)
+show(patchwork::wrap_plots(plot2))
+```
+
+## Normalize and Scale data  {.tabset .tabset-fade .tabset-pills}
+
+Samples were already normalized in this dataset for library size by the authors. 
+
+### Variance Plot
+```{r Normalize and scale, fig.height=9, echo=FALSE, warning=FALSE, message=FALSE, results='hide', fig.keep='all'}
+Seurat_obj <- Seurat::FindVariableFeatures(Seurat_obj, selection.method = "vst", nfeatures = 2000)
+
+# Identify the 10 most highly variable genes
+top10 <- head(Seurat::VariableFeatures(Seurat_obj), 10)
+
+# plot variable features with and without labels
+plot1 <- Seurat::VariableFeaturePlot(Seurat_obj)
+plot2 <- Seurat::LabelPoints(plot = plot1, points = top10, repel = TRUE)
+show(plot2)
+
+Seurat_obj <- Seurat::ScaleData(Seurat_obj, features = Seurat::VariableFeatures(Seurat_obj), vars.to.regress = "percent.mt")
+```
+
+### Cell-cycling effect
+
+In the below plot, we observe significant clustering based on cell-cycle genes. So, we redo scaling including regressing out of cell-cycling scores to reduce their impact on downstream analysis (UMAPs, clustering). 
+
+```{r Cell-cycle scoring, echo=FALSE, message=FALSE, warning=FALSE, fig.height=10, results='hide', fig.keep='all'}
+Seurat::DefaultAssay(Seurat_obj) <- "RNA"
+Seurat_obj <- Seurat::CellCycleScoring(Seurat_obj, s.features = Seurat::cc.genes$s.genes, g2m.features = Seurat::cc.genes$g2m.genes)
+
+marrow <- Seurat::RunPCA(Seurat_obj, features = c(Seurat::cc.genes$s.genes, Seurat::cc.genes$g2m.genes))
+plot1 <- Seurat::DimPlot(marrow, reduction = "pca", group.by = "Phase", shuffle = TRUE)
+show(plot1)
+
+rm(marrow)
+```
+
+```{r Redo scaling including cell-cycling scores, echo=FALSE, results='hide'}
+Seurat_obj@meta.data$CC.Difference <- Seurat_obj@meta.data$S.Score - Seurat_obj@meta.data$G2M.Score
+
+Seurat_obj <- Seurat::ScaleData(Seurat_obj, features = Seurat::VariableFeatures(Seurat_obj), vars.to.regress = c("percent.mt", "S.Score", "G2M.Score"))
+```
+
+### PCA Elbow Plot
+
+Based on the below plot, the choice of number of PCs were chosen as **13**.
+```{r PCA, echo=FALSE, results='hide', warning=FALSE, message=FALSE, fig.keep="all", include=TRUE}
+Seurat_obj <- Seurat::RunPCA(Seurat_obj, features = Seurat::VariableFeatures(object = Seurat_obj), verbose = TRUE, reduction.name = "pca.rna", reduction.key = "PCRNA_")
+plot1 <- Seurat::ElbowPlot(Seurat_obj, ndims=20, reduction = "pca.rna")
+show(plot1)
+```
+
+## Visualization (UMAP) {.tabset .tabset-pills .tabset-fade}
+### UMAP Plots
+Below, we plot UMAP plots by 4 variables: Donor Samples, broad cell typess, clustering based on gene expression, and cell cycling phase.
+UMAP plots shows good grouping based on the major cell types, and no significant batch effect due to the donor samples. However, one of the samples (BRI-456) groups separately among the fibroblast cells. This sample will be removed from the analysis.
+```{r UMAP 1, echo=FALSE, results='hide', fig.height=13, fig.width=15, warning=FALSE, message=FALSE, fig.keep="all"}
+Seurat_obj <- Seurat::FindNeighbors(Seurat_obj, dims = 1:13, verbose = TRUE, reduction = "pca.rna")
+Seurat_obj <- Seurat::FindClusters(Seurat_obj, resolution = 0.4, verbose = TRUE, cluster.name = "seurat_clusters_rna")
+Seurat_obj <- Seurat::RunUMAP(Seurat_obj, dims = 1:13, verbose = TRUE, reduction = "pca.rna", reduction.name = "umap.rna")
+plot1 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.rna", group.by = c("orig.ident", "cell_type", "seurat_clusters_rna", "Phase"), ncol = 2, shuffle = TRUE) &
+  ggplot2::theme(legend.text=element_text(size=20))
+show(plot1)
+```
+
+## After integration {.tabset .tabset-pills}
+### Variance Plot
+```{r Variance plot renormalized, fig.height=9, echo=FALSE, results='hide', warning=FALSE, message=FALSE, fig.keep="all"}
+Seurat_obj[["RNA"]] <- split(Seurat_obj[["RNA"]], f = Seurat_obj$orig.ident)
+Seurat_obj <- Seurat::NormalizeData(Seurat_obj)
+Seurat_obj <- Seurat::FindVariableFeatures(Seurat_obj, selection.method = "vst", nfeatures = 2000)
+# Identify the 10 most highly variable genes
+top10 <- head(Seurat::VariableFeatures(Seurat_obj), 10)
+
+# plot variable features with and without labels
+plot1 <- Seurat::VariableFeaturePlot(Seurat_obj)
+plot2 <- Seurat::LabelPoints(plot = plot1, points = top10, repel = TRUE)
+show(plot2)
+```
+
+### PCA Elbow Plot
+
+```{r PCA plot renormalized, echo=FALSE, results='hide', warning=FALSE, message=FALSE, fig.keep="all"}
+Seurat_obj <- Seurat::ScaleData(Seurat_obj, features = Seurat::VariableFeatures(Seurat_obj), vars.to.regress = c("percent.mt", "S.Score", "G2M.Score"))
+Seurat_obj <- Seurat::RunPCA(Seurat_obj, features = Seurat::VariableFeatures(object = Seurat_obj), verbose = TRUE, reduction.name = "pca.rna", reduction.key = "PCRNA_")
+plot1 <- Seurat::ElbowPlot(Seurat_obj, ndims=20, reduction = "pca.rna")
+show(plot1)
+```
+
+### UMAP plots
+
+```{r UMAP plots after integration, echo=FALSE, results='hide', fig.height=13, fig.width=15, warning=FALSE, message=FALSE, fig.keep="all"}
+Seurat_obj <- Seurat::IntegrateLayers(object = Seurat_obj, method = HarmonyIntegration,
+                                      orig.reduction = "pca.rna", new.reduction = "harmony.rna", verbose = TRUE)
+
+# re-join layers after integration
+Seurat_obj[["RNA"]] <- SeuratObject::JoinLayers(Seurat_obj[["RNA"]])
+
+Seurat_obj <- Seurat::FindNeighbors(Seurat_obj, reduction = "harmony.rna", dims = 1:13)
+Seurat_obj <- Seurat::FindClusters(Seurat_obj, resolution = 0.4, verbose = TRUE, cluster.name = "seurat_clusters_harmony_rna")
+Seurat_obj <- Seurat::RunUMAP(Seurat_obj, dims = 1:13, reduction = "harmony.rna", reduction.name = "umap.harmony.rna")
+
+plot1 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.harmony.rna", group.by = c("orig.ident", "cell_type", "seurat_clusters_harmony_rna", "Phase"), ncol = 2, shuffle = TRUE) &
+  ggplot2::theme(legend.text=element_text(size=20))
+show(plot1)
+```
+
+### Celltype distribution in samples
+```{r Distribution of cell types in sample, echo=FALSE}
+show(DT::datatable(table(Seurat_obj@meta.data[, c("sample", "cell_type")]) %>% as.data.frame.matrix(), 
+              caption = htmltools::tags$caption(style = 'caption-side: top; text-align: center; font-weight: bold; color: black; font-size: 16px;',
+                                            glue::glue("Cell Types in each sample")),
+              filter="top", options = list(pageLength = 16, paging = FALSE)))
+```
+
+## Cell type plots {.tabset .tabset-fade .tabset-pills}
+The authors have performed finer cell type annotation of the *CITE-seq* data using cell-surface marker protein expressions. Below plots show these annotated cell types on the gene expression based UMAPs.
+
+```{r Generate plots, echo=FALSE, fig.height=7, fig.width=15, results='hide', include=FALSE}
+Seurat::Idents(Seurat_obj) <- "cell_type"
+plot1 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.harmony.rna", group.by = c("cluster_name"), cells = WhichCells(Seurat_obj, idents = "B cell"), ncol = 1, shuffle = TRUE) &
+  ggplot2::theme(legend.text=element_text(size=20))
+plot2 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.harmony.rna", group.by = c("cluster_name"), cells = WhichCells(Seurat_obj, idents = "Endothelial"), ncol = 1, shuffle = TRUE) &
+  ggplot2::theme(legend.text=element_text(size=20))
+plot3 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.harmony.rna", group.by = c("cluster_name"), cells = WhichCells(Seurat_obj, idents = "Myeloid"), ncol = 1, shuffle = TRUE) &
+  ggplot2::theme(legend.text=element_text(size=20))
+plot4 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.harmony.rna", group.by = c("cluster_name"), cells = WhichCells(Seurat_obj, idents = "Fibroblast"), ncol = 1, shuffle = TRUE) &
+  ggplot2::theme(legend.text=element_text(size=20))
+plot5 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.harmony.rna", group.by = c("cluster_name"), cells = WhichCells(Seurat_obj, idents = "NK"), ncol = 1, shuffle = TRUE) &
+  ggplot2::theme(legend.text=element_text(size=20))
+plot6 <- Seurat::DimPlot(Seurat_obj, reduction = "umap.harmony.rna", group.by = c("cluster_name"), cells = WhichCells(Seurat_obj, idents = "T cell"), ncol = 1, shuffle = TRUE) &
+  ggplot2::theme(legend.text=element_text(size=20))
+```
+From the plots, we see that the protein marker based annotation doesn't align very well especially for B cells, T cells. There is a necessity to either group multiple cell populations into broader groups or to cluster and annotate exclusively based on gene expression. This annotation step is crucial for CellChat.
+
+### B cells
+```{r, echo=FALSE, fig.height=7, fig.width=12}
+show(plot1)
+```
+
+### Endothelial
+```{r, echo=FALSE, fig.height=7, fig.width=12}
+show(plot2)
+```
+
+### Myeloid
+```{r, echo=FALSE, fig.height=7, fig.width=12}
+show(plot3)
+```
+
+### Fibroblast
+```{r, echo=FALSE, fig.height=7, fig.width=12}
+show(plot4)
+```
+
+### NK
+```{r, echo=FALSE, fig.height=7, fig.width=12}
+show(plot5)
+```
+
+### T cells
+```{r, echo=FALSE, fig.height=7, fig.width=15}
+show(plot6)
+```
+
+```{r Save preprocessed data, echo=FALSE}
+saveRDS(Seurat_obj, file = file.path(processedDir, "ZhangData_Seurat_synovialsamples_rna_processed.rds"))
+```
+
+<details markdown='1'><summary>Session Info</summary>
+```{r Session Info 2, echo=FALSE, results='hide'}
+print("\n Session Information:")
+sessioninfo::session_info(dependencies = NA, pkgs = "attached")
+```
+</details>
